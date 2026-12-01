@@ -10,11 +10,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -28,6 +26,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -43,6 +42,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import androidx.core.app.NotificationCompat
+import androidx.core.widget.ImageViewCompat
 import com.example.FloatBrowserApplication
 import com.example.MainActivity
 import com.example.R
@@ -67,12 +67,29 @@ class FloatingWindowService : Service() {
         private const val NOTIFICATION_ID = 4101
     }
 
+    private enum class ResizeDirection {
+        TOP_LEFT,
+        TOP_RIGHT,
+        BOTTOM_LEFT,
+        BOTTOM_RIGHT,
+        LEFT,
+        RIGHT,
+        BOTTOM
+    }
+
     private data class OverlayEntry(
         val windowId: String,
         var windowRoot: ViewGroup? = null,
+        var cardBackground: GradientDrawable? = null,
         var windowParams: WindowManager.LayoutParams? = null,
         var webView: WebView? = null,
         var urlInput: EditText? = null,
+        var securityIcon: ImageView? = null,
+        var maxBtn: ImageButton? = null,
+        var backBtn: ImageButton? = null,
+        var forwardBtn: ImageButton? = null,
+        var reloadBtn: ImageButton? = null,
+        var desktopBtn: ImageButton? = null,
         var progressBar: ProgressBar? = null,
         var bubbleRoot: ViewGroup? = null,
         var bubbleParams: WindowManager.LayoutParams? = null,
@@ -150,13 +167,13 @@ class FloatingWindowService : Service() {
                     lp.width = lp.width.coerceAtMost(maxW - dp(16))
                     lp.height = lp.height.coerceAtMost(maxH - dp(80))
                     lp.x = lp.x.coerceIn(0, (maxW - lp.width).coerceAtLeast(0))
-                    lp.y = lp.y.coerceIn(0, (maxH - lp.height).coerceAtLeast(0))
+                    lp.y = lp.y.coerceIn(dp(24), (maxH - lp.height).coerceAtLeast(dp(24)))
                     runCatching { wm.updateViewLayout(entry.windowRoot, lp) }
                 }
             }
             entry.bubbleParams?.let { bp ->
                 if (entry.bubbleRoot?.isAttachedToWindow == true) {
-                    bp.x = bp.x.coerceIn(0, (maxW - dp(64)).coerceAtLeast(0))
+                    bp.x = bp.x.coerceIn(0, (maxW - dp(72)).coerceAtLeast(0))
                     bp.y = bp.y.coerceIn(dp(32), (maxH - dp(120)).coerceAtLeast(dp(32)))
                     runCatching { wm.updateViewLayout(entry.bubbleRoot, bp) }
                 }
@@ -194,7 +211,10 @@ class FloatingWindowService : Service() {
             if (entry.bubbleRoot?.isAttachedToWindow != true) {
                 val bp = entry.bubbleParams ?: defaultBubbleParams(state)
                 entry.bubbleParams = bp
-                runCatching { wm.addView(entry.bubbleRoot, bp) }
+                runCatching {
+                    wm.addView(entry.bubbleRoot, bp)
+                    entry.bubbleRoot?.let { playBubbleEntrance(it) }
+                }
             }
             entry.isCurrentlyMinimized = true
         } else {
@@ -205,9 +225,9 @@ class FloatingWindowService : Service() {
             if (state.isMaximized) {
                 val dm = resources.displayMetrics
                 lp.x = dp(8)
-                lp.y = dp(36)
+                lp.y = dp(32)
                 lp.width = (dm.widthPixels - dp(16)).coerceAtLeast(dp(260))
-                lp.height = (dm.heightPixels - dp(96)).coerceAtLeast(dp(320))
+                lp.height = (dm.heightPixels - dp(84)).coerceAtLeast(dp(320))
             } else {
                 lp.x = state.x
                 lp.y = state.y
@@ -215,13 +235,86 @@ class FloatingWindowService : Service() {
                 lp.height = state.height
             }
             entry.windowParams = lp
-            if (entry.windowRoot?.isAttachedToWindow == true) {
+            entry.maxBtn?.setImageResource(
+                if (state.isMaximized) R.drawable.ic_float_restore_size else R.drawable.ic_float_maximize
+            )
+            entry.maxBtn?.contentDescription = if (state.isMaximized) "Restore size" else "Maximize"
+
+            val wasAttached = entry.windowRoot?.isAttachedToWindow == true
+            if (wasAttached) {
                 runCatching { wm.updateViewLayout(entry.windowRoot, lp) }
             } else {
-                runCatching { wm.addView(entry.windowRoot, lp) }
+                runCatching {
+                    wm.addView(entry.windowRoot, lp)
+                    entry.windowRoot?.let { playWindowEntrance(it, state.alpha) }
+                }
             }
             entry.isCurrentlyMinimized = false
         }
+    }
+
+    private fun playWindowEntrance(view: View, targetAlpha: Float) {
+        view.scaleX = 0.91f
+        view.scaleY = 0.91f
+        view.alpha = 0f
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(targetAlpha)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+    }
+
+    private fun playBubbleEntrance(view: View) {
+        view.scaleX = 0.65f
+        view.scaleY = 0.65f
+        view.alpha = 0f
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(240L)
+            .setInterpolator(OvershootInterpolator(1.4f))
+            .start()
+    }
+
+    private fun animateAndMinimize(entry: OverlayEntry, windowId: String) {
+        val root = entry.windowRoot
+        if (root == null || !root.isAttachedToWindow) {
+            floatingManager.minimizeWindow(windowId)
+            return
+        }
+        root.animate()
+            .scaleX(0.86f)
+            .scaleY(0.86f)
+            .alpha(0f)
+            .setDuration(140L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                root.scaleX = 1f
+                root.scaleY = 1f
+                floatingManager.minimizeWindow(windowId)
+            }
+            .start()
+    }
+
+    private fun animateAndClose(entry: OverlayEntry, windowId: String) {
+        val root = entry.windowRoot
+        if (root == null || !root.isAttachedToWindow) {
+            floatingManager.closeWindow(windowId)
+            return
+        }
+        root.animate()
+            .scaleX(0.88f)
+            .scaleY(0.88f)
+            .alpha(0f)
+            .setDuration(140L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                floatingManager.closeWindow(windowId)
+            }
+            .start()
     }
 
     private fun detachViewsOnly(entry: OverlayEntry) {
@@ -252,13 +345,6 @@ class FloatingWindowService : Service() {
         keys.forEach { removeOverlay(it) }
     }
 
-    private enum class ResizeCorner {
-        TOP_LEFT,
-        TOP_RIGHT,
-        BOTTOM_LEFT,
-        BOTTOM_RIGHT
-    }
-
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun createOverlayEntry(state: FloatingWindowState): OverlayEntry {
         val entry = OverlayEntry(windowId = state.id)
@@ -268,51 +354,65 @@ class FloatingWindowService : Service() {
             clipToPadding = false
         }
 
+        val cardBg = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(1), Color.parseColor("#E2E8F0"))
+        }
+        entry.cardBackground = cardBg
+
         val rootCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#E8EAED"))
-            }
-            elevation = dp(10).toFloat()
+            background = cardBg
+            elevation = dp(12).toFloat()
             clipToOutline = true
         }
 
+        // Sleek minimal drag handle bar at the top (no visual icon clutter)
         val dragHeader = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#F1F3F5"))
-            setPadding(dp(28), dp(6), dp(28), dp(4))
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(24), dp(8), dp(24), dp(4))
             contentDescription = "Drag floating window"
         }
-
         val dragPill = View(this).apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#9AA0A6"))
+                setColor(Color.parseColor("#CBD5E1"))
                 cornerRadius = dp(3).toFloat()
             }
         }
         dragHeader.addView(
             dragPill,
-            FrameLayout.LayoutParams(dp(42), dp(5), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(38), dp(4), Gravity.CENTER)
         )
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(4), dp(10), dp(6))
-            setBackgroundColor(Color.parseColor("#F7F8FA"))
+            setPadding(dp(10), dp(2), dp(10), dp(6))
+            setBackgroundColor(Color.WHITE)
         }
 
-        val dragGrip = ImageView(this).apply {
-            setImageResource(android.R.drawable.ic_menu_sort_by_size)
-            setColorFilter(Color.parseColor("#2563EB"))
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            contentDescription = "Drag floating window"
+        val urlPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F1F5F9"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#E2E8F0"))
+            }
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        }
+
+        val securityIcon = ImageView(this).apply {
+            val isHttps = UrlSecurityValidator.isSecureHttps(state.url)
+            setImageResource(if (isHttps) R.drawable.ic_float_lock else R.drawable.ic_float_globe)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = if (isHttps) "HTTPS secure" else "Web page"
         }
 
         val urlInput = EditText(this).apply {
             setText(state.url)
-            hint = "Search or URL"
+            hint = "Search or enter URL"
             setTextColor(Color.parseColor("#17191C"))
             setHintTextColor(Color.parseColor("#737780"))
             textSize = 12f
@@ -321,42 +421,71 @@ class FloatingWindowService : Service() {
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor("#E8EAED"))
-            }
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = null
+            setPadding(dp(6), dp(2), dp(4), dp(2))
         }
 
-        val minimizeBtn = createToolbarIconButton(android.R.drawable.arrow_down_float, "#2563EB", "Minimize") {
-            floatingManager.minimizeWindow(state.id)
+        securityIcon.setOnClickListener {
+            urlInput.requestFocus()
+            urlInput.selectAll()
         }
-        val maxBtn = createToolbarIconButton(android.R.drawable.ic_menu_crop, "#17191C", "Maximize") {
+
+        urlPill.addView(securityIcon, LinearLayout.LayoutParams(dp(15), dp(15)))
+        urlPill.addView(
+            urlInput,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+
+        val minimizeBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_minimize,
+            tintHex = "#2563EB",
+            bgHex = "#EFF6FF",
+            desc = "Minimize to bubble"
+        ) {
+            animateAndMinimize(entry, state.id)
+        }
+        val maxBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_maximize,
+            tintHex = "#17191C",
+            bgHex = "#F1F5F9",
+            desc = "Maximize window"
+        ) {
             floatingManager.toggleMaximize(state.id)
         }
-        val closeBtn = createToolbarIconButton(android.R.drawable.ic_menu_close_clear_cancel, "#DC2626", "Close") {
-            floatingManager.closeWindow(state.id)
+        val closeBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_close,
+            tintHex = "#DC2626",
+            bgHex = "#FEF2F2",
+            desc = "Close floating window"
+        ) {
+            animateAndClose(entry, state.id)
         }
 
-        topBar.addView(dragGrip, LinearLayout.LayoutParams(dp(28), dp(28)))
         topBar.addView(
-            urlInput,
+            urlPill,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(4)
-                marginEnd = dp(4)
+                marginEnd = dp(6)
             }
         )
-        topBar.addView(minimizeBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
-        topBar.addView(maxBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
-        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        topBar.addView(
+            minimizeBtn,
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(4) }
+        )
+        topBar.addView(
+            maxBtn,
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(4) }
+        )
+        topBar.addView(closeBtn, LinearLayout.LayoutParams(dp(32), dp(32)))
 
         val navBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(2), dp(10), dp(4))
+            setPadding(dp(10), dp(2), dp(10), dp(6))
             setBackgroundColor(Color.WHITE)
         }
+
+        var isDesktopActive = state.isDesktopMode
+        var isCurrentlyLoading = false
 
         val webView = WebView(this).apply {
             settings.apply {
@@ -369,12 +498,12 @@ class FloatingWindowService : Service() {
                 builtInZoomControls = true
                 displayZoomControls = false
                 useWideViewPort = true
-                loadWithOverviewMode = state.isDesktopMode
+                loadWithOverviewMode = isDesktopActive
                 userAgentString = UserAgentManager.resolveUserAgent(
                     this@FloatingWindowService,
                     browserManager.currentPreferences.userAgentMode,
                     browserManager.currentPreferences.customUserAgentString,
-                    state.isDesktopMode
+                    isDesktopActive
                 )
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     safeBrowsingEnabled = true
@@ -382,16 +511,88 @@ class FloatingWindowService : Service() {
             }
         }
 
-        val backBtn = createToolbarIconButton(android.R.drawable.ic_media_previous, "#17191C", "Back") {
+        val backBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_back,
+            tintHex = "#17191C",
+            bgHex = "#F8FAFC",
+            desc = "Back"
+        ) {
             if (webView.canGoBack()) webView.goBack()
+        }.apply {
+            isEnabled = false
+            alpha = 0.32f
         }
-        val forwardBtn = createToolbarIconButton(android.R.drawable.ic_media_next, "#17191C", "Forward") {
+
+        val forwardBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_forward,
+            tintHex = "#17191C",
+            bgHex = "#F8FAFC",
+            desc = "Forward"
+        ) {
             if (webView.canGoForward()) webView.goForward()
+        }.apply {
+            isEnabled = false
+            alpha = 0.32f
         }
-        val reloadBtn = createToolbarIconButton(android.R.drawable.ic_popup_sync, "#2563EB", "Reload") {
+
+        val reloadBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_reload,
+            tintHex = "#2563EB",
+            bgHex = "#EFF6FF",
+            desc = "Reload"
+        ) {
+            if (isCurrentlyLoading) {
+                webView.stopLoading()
+            } else {
+                webView.reload()
+            }
+        }
+
+        val homeBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_home,
+            tintHex = "#17191C",
+            bgHex = "#F8FAFC",
+            desc = "Home"
+        ) {
+            val homeUrl = UrlSecurityValidator.resolveInputToUrl(
+                browserManager.currentPreferences.homepageUrl,
+                browserManager.currentPreferences.searchEngine
+            )
+            webView.loadUrl(homeUrl)
+        }
+
+        lateinit var desktopBtn: ImageButton
+        desktopBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_desktop,
+            tintHex = if (isDesktopActive) "#2563EB" else "#64748B",
+            bgHex = if (isDesktopActive) "#EFF6FF" else "#F8FAFC",
+            desc = "Toggle desktop site"
+        ) {
+            isDesktopActive = !isDesktopActive
+            webView.settings.loadWithOverviewMode = isDesktopActive
+            webView.settings.userAgentString = UserAgentManager.resolveUserAgent(
+                this@FloatingWindowService,
+                browserManager.currentPreferences.userAgentMode,
+                browserManager.currentPreferences.customUserAgentString,
+                isDesktopActive
+            )
+            ImageViewCompat.setImageTintList(
+                desktopBtn,
+                ColorStateList.valueOf(Color.parseColor(if (isDesktopActive) "#2563EB" else "#64748B"))
+            )
+            (desktopBtn.background as? GradientDrawable)?.setColor(
+                Color.parseColor(if (isDesktopActive) "#EFF6FF" else "#F8FAFC")
+            )
+            floatingManager.updateWindow(state.id) { it.copy(isDesktopMode = isDesktopActive) }
             webView.reload()
         }
-        val openMainBtn = createToolbarIconButton(android.R.drawable.ic_menu_revert, "#17191C", "Open in Full Browser") {
+
+        val openMainBtn = createToolbarIconButton(
+            resId = R.drawable.ic_float_open_full,
+            tintHex = "#17191C",
+            bgHex = "#F8FAFC",
+            desc = "Open in full browser"
+        ) {
             val currentUrl = webView.url ?: state.url
             browserManager.createTab(url = currentUrl, makeActive = true)
             val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -401,17 +602,41 @@ class FloatingWindowService : Service() {
             startActivity(launchIntent)
         }
 
-        navBar.addView(backBtn, LinearLayout.LayoutParams(dp(36), dp(32)))
-        navBar.addView(forwardBtn, LinearLayout.LayoutParams(dp(36), dp(32)))
-        navBar.addView(reloadBtn, LinearLayout.LayoutParams(dp(36), dp(32)))
-        navBar.addView(openMainBtn, LinearLayout.LayoutParams(dp(36), dp(32)))
+        navBar.addView(backBtn, LinearLayout.LayoutParams(dp(34), dp(30)).apply { marginEnd = dp(4) })
+        navBar.addView(forwardBtn, LinearLayout.LayoutParams(dp(34), dp(30)).apply { marginEnd = dp(4) })
+        navBar.addView(reloadBtn, LinearLayout.LayoutParams(dp(34), dp(30)).apply { marginEnd = dp(4) })
+        navBar.addView(homeBtn, LinearLayout.LayoutParams(dp(34), dp(30)).apply { marginEnd = dp(4) })
         navBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        navBar.addView(desktopBtn, LinearLayout.LayoutParams(dp(34), dp(30)).apply { marginEnd = dp(4) })
+        navBar.addView(openMainBtn, LinearLayout.LayoutParams(dp(34), dp(30)))
+
+        val dividerLine = View(this).apply {
+            setBackgroundColor(Color.parseColor("#E8EAED"))
+        }
 
         val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             visibility = View.GONE
-            progressDrawable.setColorFilter(Color.parseColor("#2563EB"), android.graphics.PorterDuff.Mode.SRC_IN)
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#2563EB"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#E2E8F0"))
+        }
+
+        fun updateNavStates(view: WebView?, pageUrl: String, loading: Boolean) {
+            isCurrentlyLoading = loading
+            val canBack = view?.canGoBack() ?: false
+            val canFwd = view?.canGoForward() ?: false
+            backBtn.isEnabled = canBack
+            backBtn.alpha = if (canBack) 1f else 0.32f
+            forwardBtn.isEnabled = canFwd
+            forwardBtn.alpha = if (canFwd) 1f else 0.32f
+
+            reloadBtn.setImageResource(if (loading) R.drawable.ic_float_stop else R.drawable.ic_float_reload)
+            reloadBtn.contentDescription = if (loading) "Stop loading" else "Reload"
+
+            val isHttps = UrlSecurityValidator.isSecureHttps(pageUrl)
+            securityIcon.setImageResource(if (isHttps) R.drawable.ic_float_lock else R.drawable.ic_float_globe)
+            securityIcon.contentDescription = if (isHttps) "HTTPS secure" else "Web page"
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -436,9 +661,12 @@ class FloatingWindowService : Service() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 val safeUrl = url.orEmpty()
                 if (safeUrl.isNotEmpty()) trackedPageUrl = safeUrl
-                urlInput.setText(safeUrl)
+                if (!urlInput.hasFocus()) {
+                    urlInput.setText(safeUrl)
+                }
                 progressBar.visibility = View.VISIBLE
                 entry.bubbleSpinner?.visibility = View.VISIBLE
+                updateNavStates(view, safeUrl, loading = true)
                 floatingManager.updateWindow(state.id) {
                     it.copy(url = safeUrl, isLoading = true, progress = 15)
                 }
@@ -448,9 +676,12 @@ class FloatingWindowService : Service() {
                 val finalUrl = url ?: view?.url.orEmpty()
                 if (finalUrl.isNotEmpty()) trackedPageUrl = finalUrl
                 val title = view?.title.orEmpty().ifBlank { UrlSecurityValidator.extractHost(finalUrl) }
-                urlInput.setText(finalUrl)
+                if (!urlInput.hasFocus()) {
+                    urlInput.setText(finalUrl)
+                }
                 progressBar.visibility = View.GONE
                 entry.bubbleSpinner?.visibility = View.GONE
+                updateNavStates(view, finalUrl, loading = false)
                 floatingManager.updateWindow(state.id) {
                     it.copy(
                         url = finalUrl,
@@ -471,8 +702,14 @@ class FloatingWindowService : Service() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progressBar.progress = newProgress
-                progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
-                entry.bubbleSpinner?.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                val loading = newProgress in 1..99
+                progressBar.visibility = if (loading) View.VISIBLE else View.GONE
+                entry.bubbleSpinner?.visibility = if (loading) View.VISIBLE else View.GONE
+                if (!loading) {
+                    isCurrentlyLoading = false
+                    reloadBtn.setImageResource(R.drawable.ic_float_reload)
+                    reloadBtn.contentDescription = "Reload"
+                }
             }
         }
 
@@ -482,19 +719,21 @@ class FloatingWindowService : Service() {
                     urlInput.text.toString(),
                     browserManager.currentPreferences.searchEngine
                 )
+                urlInput.clearFocus()
                 webView.loadUrl(resolved)
                 true
             } else false
         }
 
-        attachWindowDragListener(dragHeader, entry, overlayContainer, state.id)
-        attachWindowDragListener(dragGrip, entry, overlayContainer, state.id)
-        attachWindowDragListener(topBar, entry, overlayContainer, state.id)
+        attachWindowDragListener(dragHeader, dragPill, entry, overlayContainer, state.id)
+        attachWindowDragListener(topBar, dragPill, entry, overlayContainer, state.id)
+        attachWindowDragListener(navBar, dragPill, entry, overlayContainer, state.id)
 
-        rootCard.addView(dragHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)))
+        rootCard.addView(dragHeader, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
         rootCard.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        rootCard.addView(progressBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
         rootCard.addView(navBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        rootCard.addView(progressBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
+        rootCard.addView(dividerLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         rootCard.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         overlayContainer.addView(
@@ -502,98 +741,145 @@ class FloatingWindowService : Service() {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
 
-        val cornerSize = dp(28)
-        addCornerResizeHandle(
+        // Direct invisible edge & 4-corner resize touch zones (zero visual icon clutter)
+        val topCornerW = dp(24)
+        val topCornerH = dp(20)
+        val bottomCornerSize = dp(26)
+        val edgeThickness = dp(10)
+
+        // Side edges (left, right, bottom)
+        addInvisibleResizeZone(
             container = overlayContainer,
-            corner = ResizeCorner.TOP_LEFT,
-            gravity = Gravity.TOP or Gravity.START,
-            sizePx = cornerSize,
+            direction = ResizeDirection.LEFT,
+            layoutParams = FrameLayout.LayoutParams(edgeThickness, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START).apply {
+                topMargin = dp(76)
+                bottomMargin = bottomCornerSize
+            },
             entry = entry,
-            windowId = state.id,
-            description = "Resize from top-left corner"
+            windowId = state.id
         )
-        addCornerResizeHandle(
+        addInvisibleResizeZone(
             container = overlayContainer,
-            corner = ResizeCorner.TOP_RIGHT,
-            gravity = Gravity.TOP or Gravity.END,
-            sizePx = cornerSize,
+            direction = ResizeDirection.RIGHT,
+            layoutParams = FrameLayout.LayoutParams(edgeThickness, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END).apply {
+                topMargin = dp(76)
+                bottomMargin = bottomCornerSize
+            },
             entry = entry,
-            windowId = state.id,
-            description = "Resize from top-right corner"
+            windowId = state.id
         )
-        addCornerResizeHandle(
+        addInvisibleResizeZone(
             container = overlayContainer,
-            corner = ResizeCorner.BOTTOM_LEFT,
-            gravity = Gravity.BOTTOM or Gravity.START,
-            sizePx = cornerSize,
+            direction = ResizeDirection.BOTTOM,
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12), Gravity.BOTTOM).apply {
+                marginStart = bottomCornerSize
+                marginEnd = bottomCornerSize
+            },
             entry = entry,
-            windowId = state.id,
-            description = "Resize from bottom-left corner"
-        )
-        addCornerResizeHandle(
-            container = overlayContainer,
-            corner = ResizeCorner.BOTTOM_RIGHT,
-            gravity = Gravity.BOTTOM or Gravity.END,
-            sizePx = cornerSize,
-            entry = entry,
-            windowId = state.id,
-            description = "Resize from bottom-right corner"
+            windowId = state.id
         )
 
+        // 4 Corners (completely transparent, direct drag to enlarge/shrink)
+        addInvisibleResizeZone(
+            container = overlayContainer,
+            direction = ResizeDirection.TOP_LEFT,
+            layoutParams = FrameLayout.LayoutParams(topCornerW, topCornerH, Gravity.TOP or Gravity.START),
+            entry = entry,
+            windowId = state.id
+        )
+        addInvisibleResizeZone(
+            container = overlayContainer,
+            direction = ResizeDirection.TOP_RIGHT,
+            layoutParams = FrameLayout.LayoutParams(topCornerW, topCornerH, Gravity.TOP or Gravity.END),
+            entry = entry,
+            windowId = state.id
+        )
+        addInvisibleResizeZone(
+            container = overlayContainer,
+            direction = ResizeDirection.BOTTOM_LEFT,
+            layoutParams = FrameLayout.LayoutParams(bottomCornerSize, bottomCornerSize, Gravity.BOTTOM or Gravity.START),
+            entry = entry,
+            windowId = state.id
+        )
+        addInvisibleResizeZone(
+            container = overlayContainer,
+            direction = ResizeDirection.BOTTOM_RIGHT,
+            layoutParams = FrameLayout.LayoutParams(bottomCornerSize, bottomCornerSize, Gravity.BOTTOM or Gravity.END),
+            entry = entry,
+            windowId = state.id
+        )
+
+        // Smart Floating Bubble (unclipped close badge with proper Z-order elevation)
         val bubbleContainer = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
         val bubbleCircle = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.WHITE)
-                setStroke(dp(1), Color.parseColor("#E8EAED"))
+                setStroke(dp(1), Color.parseColor("#E2E8F0"))
             }
             elevation = dp(8).toFloat()
         }
         val bubbleIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_bubble_browser)
-            setColorFilter(Color.parseColor("#2563EB"))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(14), dp(14), dp(14), dp(14))
-            contentDescription = "Bubble"
+            contentDescription = "Restore floating browser"
         }
         val bubbleSpinner = ProgressBar(this).apply {
             isIndeterminate = true
             visibility = View.GONE
-            indeterminateDrawable.setColorFilter(Color.parseColor("#2563EB"), android.graphics.PorterDuff.Mode.SRC_IN)
+            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#2563EB"))
         }
         val bubbleCloseBadge = ImageView(this).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
-            setColorFilter(Color.WHITE)
+            setImageResource(R.drawable.ic_bubble_close)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#17191C"))
+                setStroke(dp(2), Color.WHITE)
             }
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            contentDescription = "Close"
-            setOnClickListener { floatingManager.closeWindow(state.id) }
+            elevation = dp(12).toFloat()
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            contentDescription = "Close floating bubble"
+            setOnClickListener {
+                bubbleContainer.animate()
+                    .scaleX(0.6f)
+                    .scaleY(0.6f)
+                    .alpha(0f)
+                    .setDuration(130L)
+                    .withEndAction { floatingManager.closeWindow(state.id) }
+                    .start()
+            }
         }
 
         bubbleCircle.addView(bubbleIcon, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         bubbleCircle.addView(bubbleSpinner, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         bubbleContainer.addView(bubbleCircle, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
-        bubbleContainer.addView(bubbleCloseBadge, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.TOP or Gravity.END))
+        bubbleContainer.addView(
+            bubbleCloseBadge,
+            FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END)
+        )
 
         var bInitX = 0
         var bInitY = 0
         var bTouchX = 0f
         var bTouchY = 0f
         var bMoved = false
-        bubbleCircle.setOnTouchListener { _, event ->
+        bubbleCircle.setOnTouchListener { view, event ->
             val wm = windowManager ?: return@setOnTouchListener false
             val bp = entry.bubbleParams ?: return@setOnTouchListener false
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     bInitX = bp.x
                     bInitY = bp.y
                     bTouchX = event.rawX
                     bTouchY = event.rawY
                     bMoved = false
+                    view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90L).start()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -602,16 +888,17 @@ class FloatingWindowService : Service() {
                     if (abs(dx) > 6 || abs(dy) > 6) bMoved = true
                     if (bMoved) {
                         val dm = resources.displayMetrics
-                        bp.x = (bInitX + dx).coerceIn(0, (dm.widthPixels - dp(64)).coerceAtLeast(0))
+                        bp.x = (bInitX + dx).coerceIn(0, (dm.widthPixels - dp(72)).coerceAtLeast(0))
                         bp.y = (bInitY + dy).coerceIn(dp(24), (dm.heightPixels - dp(96)).coerceAtLeast(dp(24)))
                         runCatching { wm.updateViewLayout(bubbleContainer, bp) }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!bMoved) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                    if (!bMoved && event.actionMasked == MotionEvent.ACTION_UP) {
                         floatingManager.restoreWindow(state.id)
-                    } else if (floatingManager.preferences.bubbleSnapToEdge) {
+                    } else if (bMoved && floatingManager.preferences.bubbleSnapToEdge) {
                         snapBubbleToNearestEdge(bubbleContainer, bp)
                     }
                     true
@@ -624,6 +911,12 @@ class FloatingWindowService : Service() {
         entry.windowParams = defaultWindowParams(state)
         entry.webView = webView
         entry.urlInput = urlInput
+        entry.securityIcon = securityIcon
+        entry.maxBtn = maxBtn
+        entry.backBtn = backBtn
+        entry.forwardBtn = forwardBtn
+        entry.reloadBtn = reloadBtn
+        entry.desktopBtn = desktopBtn
         entry.progressBar = progressBar
         entry.bubbleRoot = bubbleContainer
         entry.bubbleParams = defaultBubbleParams(state)
@@ -636,6 +929,7 @@ class FloatingWindowService : Service() {
     @SuppressLint("ClickableViewAccessibility")
     private fun attachWindowDragListener(
         dragTarget: View,
+        dragPill: View,
         entry: OverlayEntry,
         overlayRoot: ViewGroup,
         windowId: String
@@ -653,6 +947,7 @@ class FloatingWindowService : Service() {
                     initialY = lp.y
                     touchX = event.rawX
                     touchY = event.rawY
+                    (dragPill.background as? GradientDrawable)?.setColor(Color.parseColor("#2563EB"))
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -677,25 +972,27 @@ class FloatingWindowService : Service() {
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    (dragPill.background as? GradientDrawable)?.setColor(Color.parseColor("#CBD5E1"))
+                    true
+                }
                 else -> false
             }
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun addCornerResizeHandle(
+    private fun addInvisibleResizeZone(
         container: FrameLayout,
-        corner: ResizeCorner,
-        gravity: Int,
-        sizePx: Int,
+        direction: ResizeDirection,
+        layoutParams: FrameLayout.LayoutParams,
         entry: OverlayEntry,
-        windowId: String,
-        description: String
+        windowId: String
     ) {
-        val handleView = CornerResizeHandleView(this, corner).apply {
-            elevation = dp(14).toFloat()
-            contentDescription = description
+        val touchZone = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            elevation = dp(16).toFloat()
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
         var startX = 0
@@ -707,7 +1004,7 @@ class FloatingWindowService : Service() {
         var downRawX = 0f
         var downRawY = 0f
 
-        handleView.setOnTouchListener { view, event ->
+        touchZone.setOnTouchListener { _, event ->
             val wm = windowManager ?: return@setOnTouchListener false
             val lp = entry.windowParams ?: return@setOnTouchListener false
             when (event.actionMasked) {
@@ -720,7 +1017,7 @@ class FloatingWindowService : Service() {
                     bottomEdge = startY + startH
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    (view as? CornerResizeHandleView)?.setActive(true)
+                    entry.cardBackground?.setStroke(dp(2), Color.parseColor("#2563EB"))
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -741,34 +1038,47 @@ class FloatingWindowService : Service() {
                     var newW = startW
                     var newH = startH
 
-                    when (corner) {
-                        ResizeCorner.BOTTOM_RIGHT -> {
+                    when (direction) {
+                        ResizeDirection.BOTTOM_RIGHT -> {
                             val allowedMaxW = (screenW - startX - dp(4)).coerceAtLeast(minW).coerceAtMost(maxW)
                             val allowedMaxH = (screenH - startY - dp(12)).coerceAtLeast(minH).coerceAtMost(maxH)
                             newW = (startW + dx).coerceIn(minW, allowedMaxW)
                             newH = (startH + dy).coerceIn(minH, allowedMaxH)
                         }
-                        ResizeCorner.BOTTOM_LEFT -> {
+                        ResizeDirection.BOTTOM_LEFT -> {
                             val allowedMaxW = (rightEdge - dp(4)).coerceAtLeast(minW).coerceAtMost(maxW)
                             val allowedMaxH = (screenH - startY - dp(12)).coerceAtLeast(minH).coerceAtMost(maxH)
                             newW = (startW - dx).coerceIn(minW, allowedMaxW)
                             newX = (rightEdge - newW).coerceAtLeast(0)
                             newH = (startH + dy).coerceIn(minH, allowedMaxH)
                         }
-                        ResizeCorner.TOP_RIGHT -> {
+                        ResizeDirection.TOP_RIGHT -> {
                             val allowedMaxW = (screenW - startX - dp(4)).coerceAtLeast(minW).coerceAtMost(maxW)
                             val allowedMaxH = (bottomEdge - minTopY).coerceAtLeast(minH).coerceAtMost(maxH)
                             newW = (startW + dx).coerceIn(minW, allowedMaxW)
                             newH = (startH - dy).coerceIn(minH, allowedMaxH)
                             newY = (bottomEdge - newH).coerceAtLeast(minTopY)
                         }
-                        ResizeCorner.TOP_LEFT -> {
+                        ResizeDirection.TOP_LEFT -> {
                             val allowedMaxW = (rightEdge - dp(4)).coerceAtLeast(minW).coerceAtMost(maxW)
                             val allowedMaxH = (bottomEdge - minTopY).coerceAtLeast(minH).coerceAtMost(maxH)
                             newW = (startW - dx).coerceIn(minW, allowedMaxW)
                             newX = (rightEdge - newW).coerceAtLeast(0)
                             newH = (startH - dy).coerceIn(minH, allowedMaxH)
                             newY = (bottomEdge - newH).coerceAtLeast(minTopY)
+                        }
+                        ResizeDirection.LEFT -> {
+                            val allowedMaxW = (rightEdge - dp(4)).coerceAtLeast(minW).coerceAtMost(maxW)
+                            newW = (startW - dx).coerceIn(minW, allowedMaxW)
+                            newX = (rightEdge - newW).coerceAtLeast(0)
+                        }
+                        ResizeDirection.RIGHT -> {
+                            val allowedMaxW = (screenW - startX - dp(4)).coerceAtLeast(minW).coerceAtMost(maxW)
+                            newW = (startW + dx).coerceIn(minW, allowedMaxW)
+                        }
+                        ResizeDirection.BOTTOM -> {
+                            val allowedMaxH = (screenH - startY - dp(12)).coerceAtLeast(minH).coerceAtMost(maxH)
+                            newH = (startH + dy).coerceIn(minH, allowedMaxH)
                         }
                     }
 
@@ -789,79 +1099,23 @@ class FloatingWindowService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    (view as? CornerResizeHandleView)?.setActive(false)
+                    entry.cardBackground?.setStroke(dp(1), Color.parseColor("#E2E8F0"))
                     true
                 }
                 else -> false
             }
         }
 
-        container.addView(handleView, FrameLayout.LayoutParams(sizePx, sizePx, gravity))
-    }
-
-    private inner class CornerResizeHandleView(
-        context: Context,
-        private val corner: ResizeCorner
-    ) : View(context) {
-        private var isActive = false
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = Color.parseColor("#2563EB")
-            strokeWidth = dp(3).toFloat()
-        }
-        private val path = Path()
-
-        fun setActive(active: Boolean) {
-            if (isActive != active) {
-                isActive = active
-                paint.color = Color.parseColor(if (active) "#1D4ED8" else "#2563EB")
-                paint.strokeWidth = dp(if (active) 4 else 3).toFloat()
-                invalidate()
-            }
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val pad = dp(5).toFloat()
-            val arm = dp(11).toFloat()
-            val w = width.toFloat()
-            val h = height.toFloat()
-            path.reset()
-            when (corner) {
-                ResizeCorner.TOP_LEFT -> {
-                    path.moveTo(pad, pad + arm)
-                    path.lineTo(pad, pad)
-                    path.lineTo(pad + arm, pad)
-                }
-                ResizeCorner.TOP_RIGHT -> {
-                    path.moveTo(w - pad - arm, pad)
-                    path.lineTo(w - pad, pad)
-                    path.lineTo(w - pad, pad + arm)
-                }
-                ResizeCorner.BOTTOM_LEFT -> {
-                    path.moveTo(pad, h - pad - arm)
-                    path.lineTo(pad, h - pad)
-                    path.lineTo(pad + arm, h - pad)
-                }
-                ResizeCorner.BOTTOM_RIGHT -> {
-                    path.moveTo(w - pad - arm, h - pad)
-                    path.lineTo(w - pad, h - pad)
-                    path.lineTo(w - pad, h - pad - arm)
-                }
-            }
-            canvas.drawPath(path, paint)
-        }
+        container.addView(touchZone, layoutParams)
     }
 
     private fun snapBubbleToNearestEdge(bubbleView: View, params: WindowManager.LayoutParams) {
         val wm = windowManager ?: return
         val screenW = resources.displayMetrics.widthPixels
-        val targetX = if (params.x + dp(32) < screenW / 2) dp(8) else (screenW - dp(72)).coerceAtLeast(dp(8))
+        val targetX = if (params.x + dp(36) < screenW / 2) dp(8) else (screenW - dp(80)).coerceAtLeast(dp(8))
         ValueAnimator.ofInt(params.x, targetX).apply {
-            duration = 220
-            interpolator = DecelerateInterpolator()
+            duration = 260
+            interpolator = OvershootInterpolator(0.9f)
             addUpdateListener { anim ->
                 params.x = anim.animatedValue as Int
                 if (bubbleView.isAttachedToWindow) {
@@ -872,19 +1126,31 @@ class FloatingWindowService : Service() {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun createToolbarIconButton(
         resId: Int,
         tintHex: String,
+        bgHex: String,
         desc: String,
         onClick: () -> Unit
     ): ImageButton {
         return ImageButton(this).apply {
             setImageResource(resId)
-            setColorFilter(Color.parseColor(tintHex))
-            setBackgroundColor(Color.TRANSPARENT)
+            ImageViewCompat.setImageTintList(this, ColorStateList.valueOf(Color.parseColor(tintHex)))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(bgHex))
+            }
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(7), dp(7), dp(7), dp(7))
             contentDescription = desc
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(80L).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+                }
+                false
+            }
             setOnClickListener { onClick() }
         }
     }
@@ -915,14 +1181,14 @@ class FloatingWindowService : Service() {
 
     private fun defaultBubbleParams(state: FloatingWindowState): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
-            dp(64),
-            dp(64),
+            dp(72),
+            dp(72),
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(12)
+            x = dp(10)
             y = state.y.coerceAtLeast(dp(100))
         }
     }
@@ -961,7 +1227,7 @@ class FloatingWindowService : Service() {
             .setContentText("$count active floating window${if (count == 1) "" else "s"}")
             .setOngoing(true)
             .setContentIntent(openAppIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Close All", closeAllIntent)
+            .addAction(R.drawable.ic_float_close, "Close All", closeAllIntent)
             .build()
     }
 

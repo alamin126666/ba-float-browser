@@ -11,6 +11,12 @@ import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -283,7 +289,21 @@ private fun FloatBrowserRoot(
                     Box(modifier = Modifier.weight(1f)) {
                         NavHost(
                             navController = navController,
-                            startDestination = MainDestination.Home
+                            startDestination = MainDestination.Home,
+                            enterTransition = {
+                                fadeIn(animationSpec = tween(210)) + scaleIn(
+                                    initialScale = 0.975f,
+                                    animationSpec = tween(210)
+                                )
+                            },
+                            exitTransition = { fadeOut(animationSpec = tween(150)) },
+                            popEnterTransition = {
+                                fadeIn(animationSpec = tween(210)) + scaleIn(
+                                    initialScale = 0.975f,
+                                    animationSpec = tween(210)
+                                )
+                            },
+                            popExitTransition = { fadeOut(animationSpec = tween(150)) }
                         ) {
                             composable<MainDestination.Home> {
                                 HomeScreen(
@@ -343,7 +363,20 @@ private fun FloatBrowserRoot(
                                 )
                             }
 
-                            composable<MainDestination.SplitView> {
+                            composable<MainDestination.SplitView>(
+                                enterTransition = {
+                                    slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))
+                                },
+                                exitTransition = {
+                                    slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(180))
+                                },
+                                popEnterTransition = {
+                                    fadeIn(tween(200))
+                                },
+                                popExitTransition = {
+                                    slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180))
+                                }
+                            ) {
                                 SplitViewScreen(
                                     viewModel = splitViewModel,
                                     onBackToBrowser = { navController.popBackStack() }

@@ -261,12 +261,13 @@ fun FloatingScreen(
                     }
                 }
                 MinimalWhiteCard(
-                    modifier = Modifier.weight(1f)
+                    onClick = onEnterPip,
+                    modifier = Modifier.weight(1f).testTag("floating_pip_card")
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Filled.PlayCircle, contentDescription = null, tint = AccentBlue)
+                        Icon(Icons.Filled.PlayCircle, contentDescription = "Picture-in-Picture", tint = AccentBlue)
                         Text("Media & PiP", style = MaterialTheme.typography.titleSmall, color = PrimaryText)
-                        Text("Background audio & gestures", style = MaterialTheme.typography.bodySmall, color = SecondaryText)
+                        Text("Tap to enter PiP mode", style = MaterialTheme.typography.bodySmall, color = SecondaryText)
                     }
                 }
             }

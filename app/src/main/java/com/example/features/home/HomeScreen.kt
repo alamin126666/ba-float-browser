@@ -1,5 +1,12 @@
 package com.example.features.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -225,7 +232,7 @@ fun HomeScreen(
         // Search & URL Omnibox + Suggestions + Search Engine Selector
         item {
             MinimalWhiteCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(14.dp).animateContentSize(tween(200))) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -301,25 +308,31 @@ fun HomeScreen(
                     }
 
                     // Live Search Suggestions
-                    if (state.suggestions.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = HairlineBorder)
-                        state.suggestions.forEach { (title, url) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.onSearchQueryChanged("")
-                                        onOpenBrowserUrl(url, false)
+                    AnimatedVisibility(
+                        visible = state.suggestions.isNotEmpty(),
+                        enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(tween(160)) + fadeOut(tween(150))
+                    ) {
+                        Column {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            HorizontalDivider(color = HairlineBorder)
+                            state.suggestions.forEach { (title, url) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.onSearchQueryChanged("")
+                                            onOpenBrowserUrl(url, false)
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.Public, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(title, style = MaterialTheme.typography.titleSmall, color = PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(url, style = MaterialTheme.typography.bodySmall, color = SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Filled.Public, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(title, style = MaterialTheme.typography.titleSmall, color = PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(url, style = MaterialTheme.typography.bodySmall, color = SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }

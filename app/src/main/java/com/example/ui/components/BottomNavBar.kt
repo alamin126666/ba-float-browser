@@ -1,8 +1,20 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,9 +49,12 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -89,12 +105,37 @@ fun FloatBottomNavigationBar(
         ) {
             mainNavItems.forEach { item ->
                 val selected = currentDestination == item.destination
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) AccentBlueSoft else PureWhite,
+                    animationSpec = tween(200),
+                    label = "navPillColor"
+                )
+                val contentTint by animateColorAsState(
+                    targetValue = if (selected) AccentBlue else SecondaryText,
+                    animationSpec = tween(200),
+                    label = "navTint"
+                )
+                val pillWidth by animateDpAsState(
+                    targetValue = if (selected) 54.dp else 40.dp,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    label = "navPillWidth"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    label = "navIconScale"
+                )
+                val interactionSource = remember { MutableInteractionSource() }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onNavigate(item.destination) }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) { onNavigate(item.destination) }
                         .testTag(item.testTag)
                         .padding(vertical = 4.dp),
                     contentAlignment = Alignment.Center
@@ -102,21 +143,30 @@ fun FloatBottomNavigationBar(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) AccentBlueSoft else PureWhite)
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .width(pillWidth)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pillColor)
+                                .padding(vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                                 contentDescription = item.label,
-                                tint = if (selected) AccentBlue else SecondaryText,
-                                modifier = Modifier.size(21.dp)
+                                tint = contentTint,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .scale(iconScale)
                             )
-                            if (item.destination == MainDestination.Floating && floatingCount > 0) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = item.destination == MainDestination.Floating && floatingCount > 0,
+                                enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                                exit = scaleOut() + fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 8.dp)
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopEnd)
                                         .size(8.dp)
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(AccentBlue)
@@ -130,7 +180,7 @@ fun FloatBottomNavigationBar(
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (selected) AccentBlue else SecondaryText
+                            color = contentTint
                         )
                     }
                 }
