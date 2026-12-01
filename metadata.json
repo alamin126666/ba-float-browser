@@ -1,0 +1,6 @@
+{
+  "name": "BA Float Browser",
+  "description": "Multitasking native Android floating browser with independent overlay windows, smart floating bubbles, split-screen browsing, floating video player, background audio, and privacy tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
